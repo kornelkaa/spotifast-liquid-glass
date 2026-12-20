@@ -105,10 +105,18 @@ impl LiveBackdrop {
         layer: egui::LayerId,
         clear: Color32,
         quality: LiveBackdropQuality,
+        exclude: &[egui::Rect],
     ) {
+        // A shape clipped inside an excluded rect belongs to a glass panel
+        // painted in the same layer: left out, the panel does not refract
+        // its own content.
         let shapes: Vec<egui::epaint::ClippedShape> = ctx.graphics(|layers| {
             layers.get(layer).map_or_else(Vec::new, |list| {
-                list.all_entries().filter(|clipped| !matches!(clipped.shape, Shape::Callback(_))).cloned().collect()
+                list.all_entries()
+                    .filter(|clipped| !matches!(clipped.shape, Shape::Callback(_)))
+                    .filter(|clipped| !exclude.iter().any(|rect| rect.contains_rect(clipped.clip_rect)))
+                    .cloned()
+                    .collect()
             })
         });
         let mut primitives = ctx.tessellate(shapes, ctx.pixels_per_point());

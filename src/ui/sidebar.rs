@@ -526,6 +526,15 @@ fn permute<T>(entries: &mut [T], order: &[usize]) {
     }
 }
 
+/// The glass sidebar's inset from its panel's edges, and its corners: the
+/// same gap from the window's edge as the player bar's.
+const GLASS_INSET_LEFT: f32 = 10.0;
+const GLASS_INSET_RIGHT: f32 = 4.0;
+#[cfg(feature = "glass")]
+const GLASS_INSET_TOP: f32 = 8.0;
+#[cfg(feature = "glass")]
+const GLASS_CORNER_RADIUS: f32 = 22.0;
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let expanded_art = has_expanded_art(app);
@@ -547,20 +556,52 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.settings.sidebar_width,
         ui.available_width() - super::topbar::least_width(ui.ctx()) - beside,
     );
+    // With glass, the sidebar is a glass panel floating over the page's
+    // background, which runs under it.
+    #[cfg(feature = "glass")]
+    let glass = super::glass::has_underlay(ui.ctx());
+    #[cfg(not(feature = "glass"))]
+    let glass = false;
+    let (fill, glass_left, glass_right) = if glass {
+        (
+            egui::Color32::TRANSPARENT,
+            GLASS_INSET_LEFT as i8,
+            GLASS_INSET_RIGHT as i8,
+        )
+    } else {
+        (palette.panel, 0, 0)
+    };
     let panel = egui::Panel::left("sidebar")
         .resizable(true)
         .default_size(app.settings.sidebar_width)
         .size_range(fit.range.clone())
         .show_separator_line(false)
-        .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
-            left: 12,
-            right: 8,
+        .frame(Frame::new().fill(fill).inner_margin(Margin {
+            left: 12 + glass_left,
+            right: 8 + glass_right,
             top,
             // Its foot stays clear of a floating player bar.
             bottom: (if expanded_art { 0 } else { 8 })
                 + (super::player_bar::floating_room(ui.ctx()) as i8),
         }));
     let response = panel.show(ui, |ui| {
+        #[cfg(feature = "glass")]
+        if glass {
+            // The panel's own rect: its Ui is clipped to it.
+            let panel_rect = ui.clip_rect();
+            let room = super::player_bar::floating_room(ui.ctx());
+            let rect = Rect::from_min_max(
+                pos2(
+                    panel_rect.left() + GLASS_INSET_LEFT,
+                    panel_rect.top() + GLASS_INSET_TOP,
+                ),
+                pos2(
+                    panel_rect.right() - GLASS_INSET_RIGHT,
+                    panel_rect.bottom() - room,
+                ),
+            );
+            super::glass::paint_panel(ui, rect, palette.dark, GLASS_CORNER_RADIUS);
+        }
         let art_rect = expanded_art.then(|| expanded_art_rect(ui));
         if let Some(rect) = art_rect.filter(|_| !floating_art) {
             reserve_expanded_art(ui, rect);
@@ -573,6 +614,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             paint_expanded_art(app, ui, rect);
         }
     });
+    #[cfg(feature = "glass")]
+    if glass {
+        super::glass::exclude_from_capture(ui.ctx(), response.response.rect);
+    }
     let width = response.response.rect.width();
     if (width - app.settings.sidebar_width).abs() > 1.0
         && super::panel_width_chosen(ui, "sidebar", &fit)

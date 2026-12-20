@@ -194,6 +194,77 @@ fn nav_button(
     }
 }
 
+/// Where the floating top bar goes this frame, kept in egui's memory with
+/// the pass it was reserved in.
+#[cfg(feature = "glass")]
+const FLOATING_ID: &str = "topbar-floating";
+/// The floating top bar's height, measured as it was last drawn.
+#[cfg(feature = "glass")]
+const FLOATING_HEIGHT_ID: &str = "topbar-floating-height";
+/// The floating glass panel's inset from the top bar's area, and its corners.
+#[cfg(feature = "glass")]
+const FLOATING_INSET: Vec2 = vec2(8.0, 6.0);
+#[cfg(feature = "glass")]
+const FLOATING_CORNER_RADIUS: f32 = 22.0;
+
+/// The room a floating top bar takes at the top of the page: its height as
+/// last drawn, or its usual height before the first time.
+#[cfg(feature = "glass")]
+pub(super) fn floating_room(ctx: &egui::Context) -> f32 {
+    ctx.data(|data| data.get_temp(egui::Id::unique(FLOATING_HEIGHT_ID)))
+        .unwrap_or_else(|| theme::top_bar_height() + theme::titlebar_inset(ctx))
+}
+
+/// Keeps `rect`, the top of the page, for the top bar to float over once
+/// the page has been painted ([`show_floating`]).
+#[cfg(feature = "glass")]
+pub(super) fn reserve_floating(ctx: &egui::Context, rect: egui::Rect) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(FLOATING_ID), (pass, rect)));
+}
+
+/// The top bar as glass floating over the top of the page, which scrolls
+/// under it, drawn after the page on a layer above it. Does nothing unless
+/// the page reserved its place this frame.
+#[cfg(feature = "glass")]
+pub(super) fn show_floating(app: &mut App, ctx: &egui::Context) {
+    let reserved: Option<(u64, egui::Rect)> =
+        ctx.data(|data| data.get_temp(egui::Id::unique(FLOATING_ID)));
+    let Some((_, rect)) = reserved.filter(|(pass, _)| *pass == ctx.cumulative_pass_nr()) else {
+        return;
+    };
+    // An Area, as the player bar is, so the page under it is neither hovered
+    // nor clicked through it.
+    egui::Area::new(egui::Id::unique("topbar-floating-area"))
+        .order(egui::Order::Middle)
+        .fixed_pos(rect.min)
+        .constrain(false)
+        .show(ctx, |area| {
+            // Taller than the bar ever is, so the bar lays out as in the page.
+            let room = egui::Rect::from_min_size(rect.min, vec2(rect.width(), 1000.0));
+            let mut ui = area.new_child(egui::UiBuilder::new().max_rect(room));
+            super::glass::paint_panel(
+                &ui,
+                rect.shrink2(FLOATING_INSET),
+                app.palette.dark,
+                FLOATING_CORNER_RADIUS,
+            );
+            // The glass is a surface of its own; its empty parts drag the
+            // window, as the top bar's always have. The controls drawn after
+            // these take their clicks first.
+            let _ = ui.interact(
+                rect,
+                ui.scope_id().with("topbar-surface"),
+                Sense::click_and_drag(),
+            );
+            fastframe_titlebar::drag(&mut ui, rect);
+            show(app, &mut ui);
+            let height = ui.min_rect().bottom() - rect.top();
+            ctx.data_mut(|data| data.insert_temp(egui::Id::unique(FLOATING_HEIGHT_ID), height));
+            area.expand_to_include_rect(rect);
+        });
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
