@@ -42,6 +42,9 @@ fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
 }
 
 const CORNER_SEGMENTS: i32 = 18;
+// How far inside the edge band the interior fast path starts, in px: covers
+// the gap between the analytic rounded box and the smoothed corner.
+const INTERIOR_MARGIN: f32 = 6.0;
 
 fn bezier(p0: vec2<f32>, p1: vec2<f32>, p2: vec2<f32>, p3: vec2<f32>, t: f32) -> vec2<f32> {
     let u = 1.0 - t;
@@ -154,6 +157,18 @@ fn sample_backdrop(p: vec2<f32>, lod: f32) -> vec3<f32> {
     return sum / 10.0;
 }
 
+// The interior's blur: centre plus a 4-tap ring on the pyramid level. Under
+// a strong tint it reads the same as the 8-tap ring at half the reads.
+fn sample_backdrop_light(p: vec2<f32>, lod: f32) -> vec3<f32> {
+    let s = max(u.blur, 0.0) * 0.5;
+    var sum = tap(p, lod) * 2.0;
+    for (var i = 0; i < 4; i++) {
+        let a = f32(i) * 1.5707964 + 0.7853982;
+        sum += tap(p + s * vec2<f32>(cos(a), sin(a)), lod);
+    }
+    return sum / 6.0;
+}
+
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     let lo = c / 12.92;
     let hi = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
@@ -165,6 +180,28 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let p = frag.xy;
     let center = (u.rect_min + u.rect_max) * 0.5;
     let half = (u.rect_max - u.rect_min) * 0.5;
+
+    // Fast path for the interior, most of a panel's pixels: an analytic
+    // rounded box (cheap) says the pixel is well inside the edge band, where
+    // there is no lens, rim, border, ring or shadow, so the result is the
+    // blurred backdrop with vibrancy and tint. Skips the polyline SDFs and
+    // the extra chromatic taps (all three would read the same point).
+    let rr = min(u.corner_a.x, min(half.x, half.y));
+    let qa = abs(p - center) - (half - vec2<f32>(rr));
+    let d_fast = length(max(qa, vec2<f32>(0.0))) + min(max(qa.x, qa.y), 0.0) - rr;
+    if (d_fast < -(u.edge_width + INTERIOR_MARGIN)) {
+        let lod_in = clamp(log2(max(u.blur * u.backdrop_scale * 0.5, 1.0)), 0.0, u.max_lod);
+        var c = sample_backdrop_light(p, lod_in);
+        let l = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+        c = mix(vec3<f32>(l), c, u.saturation) * u.brightness;
+        c = mix(c, u.tint.rgb, u.tint.a);
+        c = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+        if (u.srgb_out > 0.5) {
+            c = srgb_to_linear(c);
+        }
+        return vec4<f32>(c, 1.0) * u.shadow_geo.z;
+    }
+
     let d = sd_smooth_box(p - center, half);
     let mask = 1.0 - smoothstep(-0.5, 0.5, d);
 
