@@ -132,7 +132,7 @@ fn bar(app: &mut App, ui: &mut egui::Ui, floating: bool) {
             if glass {
                 // Floating, the page shows around the glass; in its own
                 // strip, the bar's colour fills the margins.
-                super::glass::paint_bar(ui, behind, palette.dark, (!floating).then_some(fill));
+                super::glass::paint_bar(ui, behind, palette.dark, fill, !floating);
             }
             // Floating over the page, the bar is a surface of its own: the
             // card or row under it is neither hovered nor clicked through

@@ -28,17 +28,29 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         app.settings.queue_width,
         ui.available_width() - super::topbar::least_width(ui.ctx()),
     );
+    #[cfg(feature = "glass")]
+    let (fill, (glass_left, glass_right)) = (
+        super::glass::side_fill(ui.ctx(), &palette),
+        super::glass::side_margins(ui.ctx(), false),
+    );
+    #[cfg(not(feature = "glass"))]
+    let (fill, (glass_left, glass_right)) = (palette.panel, (0, 0));
     let panel = egui::Panel::right("friends-panel")
         .resizable(true)
         .default_size(app.settings.queue_width)
         .size_range(fit.range.clone())
         .show_separator_line(false)
-        .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
+        .frame(Frame::new().fill(fill).inner_margin(Margin {
+            left: 12 + glass_left,
+            right: 12 + glass_right,
             // Its foot stays clear of a floating player bar.
             bottom: 12 + (super::player_bar::floating_room(ui.ctx()) as i8),
             ..Margin::symmetric(12, 12)
         }));
     let response = panel.show(ui, |ui| {
+        // With glass, the panel is a glass panel over the page's background.
+        #[cfg(feature = "glass")]
+        super::glass::paint_side_panel(ui, &palette, false);
         // The panel sits where the Queue would, under the same controls.
         let window_controls =
             super::window_controls_reservation(ui.ctx(), true, false, ui.available_width());
@@ -78,6 +90,8 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
     });
     // The Listening activity panel shares the Queue panel's width, so switching
     // between the two never moves the page.
+    #[cfg(feature = "glass")]
+    super::glass::finish_side_panel(ui.ctx(), response.response.rect);
     let width = response.response.rect.width();
     if (width - app.settings.queue_width).abs() > 1.0
         && super::panel_width_chosen(ui, "friends-panel", &fit)

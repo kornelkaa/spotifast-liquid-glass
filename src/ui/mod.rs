@@ -140,7 +140,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     caption_buttons(ui, &app.palette, app.locale);
     #[cfg(feature = "glass")]
     if floating {
-        glass::glaze_popups(ctx, app.palette.dark);
+        glass::glaze_popups(ctx, &app.palette);
     }
     fastframe_titlebar::resize(ui);
 }
@@ -372,11 +372,13 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
             // Countdown pages own their hero gradient. The generic artwork wash
             // otherwise leaves an unrelated color band behind the search bar.
             if !countdown && let Some((top, bottom)) = header_wash(&palette, overview, tint) {
-                // Under the glass sidebar, the wash reaches the window's edge.
+                // Under the glass side panels, the wash reaches the window's edges.
                 #[cfg(feature = "glass")]
                 if underlay {
                     let mut under = rect;
-                    under.min.x = ui.ctx().content_rect().left();
+                    let window = ui.ctx().content_rect();
+                    under.min.x = window.left();
+                    under.max.x = window.right();
                     glass::set_underlay(
                         ui,
                         widgets::vertical_gradient(header_rect(under, scrolled), top, bottom),

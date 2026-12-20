@@ -69,7 +69,8 @@ pub(super) fn capture_page(ctx: &egui::Context, layer: egui::LayerId, clear: egu
 /// opaque rect filling its area, the first shape in its layer; that rect,
 /// shadow kept, becomes a glass panel of the same shape. Call after
 /// everything is drawn, and after the page was captured.
-pub(super) fn glaze_popups(ctx: &egui::Context, dark: bool) {
+pub(super) fn glaze_popups(ctx: &egui::Context, palette: &crate::theme::Palette) {
+    let dark = palette.dark;
     if render_state(ctx).is_none() {
         return;
     }
@@ -95,7 +96,8 @@ pub(super) fn glaze_popups(ctx: &egui::Context, dark: bool) {
         let Some((rect, radius)) = found else {
             continue;
         };
-        let glass = egui_glass::glass_shape_in(ctx, rect, &panel_style(dark, radius));
+        let glass =
+            egui_glass::glass_shape_in(ctx, rect, &panel_style(dark, palette.overlay, radius));
         ctx.graphics_mut(|graphics| {
             if let Some(list) = graphics.get_mut(layer) {
                 list.mutate_shape(egui::layers::ShapeIdx(0), |clipped| {
@@ -232,7 +234,7 @@ pub(super) fn bar_backdrop(app: &mut App, ctx: &egui::Context) -> bool {
 
 /// Paints a glass panel floating in `bar`, filled with the blurred cover.
 /// The visualizer and the controls are drawn on top afterwards.
-pub(super) fn paint_bar(ui: &mut Ui, bar: Rect, dark: bool, fill: Option<egui::Color32>) {
+pub(super) fn paint_bar(ui: &mut Ui, bar: Rect, dark: bool, fill: egui::Color32, solid: bool) {
     // Glass samples the cover from its own texture, through the mapping
     // show_backdrop records, so the cover need not be visible on screen:
     // it shows only through the glass. Recorded with nothing drawn, so the
@@ -244,38 +246,111 @@ pub(super) fn paint_bar(ui: &mut Ui, bar: Rect, dark: bool, fill: Option<egui::C
         let cover = Rect::from_center_size(bar.center(), size * scale);
         egui_glass::show_backdrop_mapped(ui, cover, Rect::NOTHING, egui::Color32::TRANSPARENT);
     }
-    if let Some(fill) = fill {
+    if solid {
         ui.painter().rect_filled(bar, 0.0, fill);
     }
-    paint_panel(ui, bar.shrink2(INSET), dark, CORNER_RADIUS);
+    paint_panel(ui, bar.shrink2(INSET), dark, fill, CORNER_RADIUS);
 }
 
+/// How much of a glass panel is the theme's own colour for it; the rest is
+/// the page behind it. Enough that the theme's text colours read on any
+/// cover, light or dark.
+const THEME_TINT: f32 = 0.78;
+
 /// The glass every floating panel wears: the player bar, the top bar, the
-/// sidebar and the popups.
+/// panels and the popups.
 ///
-/// egui_glass's panels assume a backdrop near the theme's own page colour.
-/// A cover can be anything: a bright one under dark glass left white text
-/// on mid grey. These tints hold the panel near the theme's colour, so the
-/// text on it keeps its contrast, and let what is behind through as colour.
-pub(super) fn panel_style(dark: bool, corner_radius: f32) -> egui_glass::GlassStyle {
-    if dark {
-        egui_glass::GlassStyle {
-            tint: egui::Color32::from_rgba_unmultiplied(0, 0, 0, 150),
-            brightness: 0.55,
-            ..egui_glass::GlassStyle::panel_dark()
-        }
+/// `base` is the colour the surface has without glass (the theme's panel or
+/// popup colour, or the bar's colour from the album art). The glass is that
+/// colour, with the page behind showing through, so a custom theme looks
+/// like itself: no black or white wash, and no dimming, on top of it.
+pub(super) fn panel_style(
+    dark: bool,
+    base: egui::Color32,
+    corner_radius: f32,
+) -> egui_glass::GlassStyle {
+    let [r, g, b, _] = base.to_srgba_unmultiplied();
+    let rim = if dark {
+        egui_glass::GlassStyle::panel_dark()
     } else {
-        egui_glass::GlassStyle {
-            tint: egui::Color32::from_rgba_unmultiplied(255, 255, 255, 170),
-            brightness: 1.0,
-            ..egui_glass::GlassStyle::panel()
-        }
+        egui_glass::GlassStyle::panel()
+    };
+    egui_glass::GlassStyle {
+        tint: egui::Color32::from_rgba_unmultiplied(r, g, b, (THEME_TINT * 255.0) as u8),
+        brightness: 1.0,
+        saturation: 1.0,
+        ..rim
     }
     .with_corner_radius(corner_radius)
 }
 
-/// Paints a glass panel filling `rect`. Whatever is drawn after it in the
-/// same layer shows on top.
-pub(super) fn paint_panel(ui: &Ui, rect: Rect, dark: bool, corner_radius: f32) {
-    egui_glass::paint_glass(ui, rect, &panel_style(dark, corner_radius));
+/// Paints a glass panel of colour `base` filling `rect`. Whatever is drawn
+/// after it in the same layer shows on top.
+pub(super) fn paint_panel(
+    ui: &Ui,
+    rect: Rect,
+    dark: bool,
+    base: egui::Color32,
+    corner_radius: f32,
+) {
+    egui_glass::paint_glass(ui, rect, &panel_style(dark, base, corner_radius));
+}
+
+/// Insets of a glass side panel from its panel's edges: the same gap from the
+/// window's edge as the player bar's, and a narrow one on the page's side.
+const SIDE_INSET_OUTER: f32 = 10.0;
+const SIDE_INSET_INNER: f32 = 4.0;
+const SIDE_INSET_TOP: f32 = 8.0;
+const SIDE_CORNER_RADIUS: f32 = 22.0;
+
+/// The extra margin a glass side panel's content needs on its (left, right)
+/// so it stays inside the glass; nothing without glass.
+pub(super) fn side_margins(ctx: &egui::Context, on_left: bool) -> (i8, i8) {
+    if !has_underlay(ctx) {
+        return (0, 0);
+    }
+    let (outer, inner) = (SIDE_INSET_OUTER as i8, SIDE_INSET_INNER as i8);
+    if on_left {
+        (outer, inner)
+    } else {
+        (inner, outer)
+    }
+}
+
+/// Paints a side panel's glass, in the panel's colour, inset from its edges
+/// and ending above the floating player bar. Call first in the panel's Ui.
+pub(super) fn paint_side_panel(ui: &Ui, palette: &crate::theme::Palette, on_left: bool) {
+    if !has_underlay(ui.ctx()) {
+        return;
+    }
+    // The panel's own rect: its Ui is clipped to it.
+    let panel = ui.clip_rect();
+    let (left, right) = if on_left {
+        (SIDE_INSET_OUTER, SIDE_INSET_INNER)
+    } else {
+        (SIDE_INSET_INNER, SIDE_INSET_OUTER)
+    };
+    let room = super::player_bar::floating_room(ui.ctx());
+    let rect = Rect::from_min_max(
+        egui::pos2(panel.left() + left, panel.top() + SIDE_INSET_TOP),
+        egui::pos2(panel.right() - right, panel.bottom() - room),
+    );
+    paint_panel(ui, rect, palette.dark, palette.panel, SIDE_CORNER_RADIUS);
+}
+
+/// The fill a side panel's frame has: none under glass, which paints it.
+pub(super) fn side_fill(ctx: &egui::Context, palette: &crate::theme::Palette) -> egui::Color32 {
+    if has_underlay(ctx) {
+        egui::Color32::TRANSPARENT
+    } else {
+        palette.panel
+    }
+}
+
+/// Leaves a glass side panel's content out of the capture, so its glass
+/// does not refract it. Call with the panel's rect once it is shown.
+pub(super) fn finish_side_panel(ctx: &egui::Context, rect: Rect) {
+    if has_underlay(ctx) {
+        exclude_from_capture(ctx, rect);
+    }
 }

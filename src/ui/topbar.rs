@@ -247,6 +247,7 @@ pub(super) fn show_floating(app: &mut App, ctx: &egui::Context) {
                 &ui,
                 rect.shrink2(FLOATING_INSET),
                 app.palette.dark,
+                app.palette.panel,
                 FLOATING_CORNER_RADIUS,
             );
             // The glass is a surface of its own; its empty parts drag the
