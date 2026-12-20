@@ -692,6 +692,21 @@ pub(crate) fn run() -> eframe::Result<()> {
                     );
                 }
             }
+            // Liquid Glass prototype: glass draws only through egui-wgpu. When
+            // fastframe-graphics fell back to glow, the app runs without it.
+            #[cfg(feature = "glass")]
+            match &cc.wgpu_render_state {
+                Some(render_state) => {
+                    let adapter = render_state.adapter.get_info();
+                    log::info!(
+                        "wgpu renderer: {} ({:?}); Liquid Glass enabled",
+                        adapter.name,
+                        adapter.backend
+                    );
+                    spotifast::ui::glass::install(&cc.egui_ctx, render_state);
+                }
+                None => log::warn!("Window opened with glow; Liquid Glass needs wgpu and is off"),
+            }
             let mut app = lease.take(&cc.egui_ctx);
             // Built once per window, before the first frame; the
             // handler wakes the loop so a menu pick is not held until
@@ -1553,6 +1568,8 @@ impl eframe::App for Shell {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        #[cfg(feature = "glass")]
+        spotifast::ui::glass::place_traffic_lights(ctx, frame);
         // Taken out for the pass, so the logic can borrow the whole shell.
         let mut stalls = std::mem::take(&mut self.stalls);
         stalls.logic(|| self.run_logic(ctx, frame));

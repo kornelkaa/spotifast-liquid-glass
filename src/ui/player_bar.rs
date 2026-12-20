@@ -44,16 +44,83 @@ pub(crate) fn end_tint_session(ctx: &egui::Context) {
     ctx.data_mut(|data| data.remove::<u64>(egui::Id::unique(TINT_SESSION_ID)));
 }
 
+/// Marks the frames in which the glass bar floats over the page.
+#[cfg(feature = "glass")]
+const FLOATING_ID: &str = "player-bar-floating";
+
+/// Whether the player bar floats over the page this frame, as glass the
+/// page scrolls behind, rather than taking its own strip. Decided once a
+/// frame, before the panels are laid out.
+#[cfg(feature = "glass")]
+pub(crate) fn floats(app: &mut App, ctx: &egui::Context) -> bool {
+    let floating = super::glass::bar_backdrop(app, ctx);
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(FLOATING_ID), (pass, floating)));
+    floating
+}
+
+/// The room a list must leave at its foot so its last row can scroll out
+/// from under the floating bar: the bar's height, or nothing when the bar
+/// has its own strip.
+pub(crate) fn floating_room(ctx: &egui::Context) -> f32 {
+    #[cfg(feature = "glass")]
+    {
+        let marked: Option<(u64, bool)> =
+            ctx.data(|data| data.get_temp(egui::Id::unique(FLOATING_ID)));
+        if marked == Some((ctx.cumulative_pass_nr(), true)) {
+            return theme::PLAYER_BAR_HEIGHT;
+        }
+    }
+    #[cfg(not(feature = "glass"))]
+    let _ = ctx;
+    0.0
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    bar(app, ui, false);
+}
+
+/// The bar as glass floating over the page, drawn after the page on a layer
+/// above it, so it takes no room from the panels.
+#[cfg(feature = "glass")]
+pub(crate) fn show_floating(app: &mut App, ui: &mut egui::Ui) {
+    // Only the bar's strip: a child Ui senses hover over all of its rect, and
+    // above the page a window-sized one took every click.
+    let window = ui.max_rect();
+    let strip = Rect::from_min_max(
+        pos2(window.left(), window.bottom() - theme::PLAYER_BAR_HEIGHT),
+        window.max,
+    );
+    // An Area rather than a bare layer: egui then knows the strip covers the
+    // page, so the card or row under the glass is not shown as hovered.
+    egui::Area::new(egui::Id::unique("player-bar-floating-area"))
+        .order(egui::Order::Middle)
+        .fixed_pos(strip.min)
+        .constrain(false)
+        .show(ui.ctx(), |area| {
+            let mut over = area.new_child(UiBuilder::new().max_rect(strip));
+            bar(app, &mut over, true);
+            area.expand_to_include_rect(strip);
+        });
+}
+
+fn bar(app: &mut App, ui: &mut egui::Ui, floating: bool) {
     let palette = app.palette;
     let fill = eased_fill(ui.ctx(), palette.panel, app.now_playing_tint());
+    #[cfg(feature = "glass")]
+    let glass = super::glass::bar_backdrop(app, ui.ctx());
+    #[cfg(not(feature = "glass"))]
+    let glass = false;
+    let floating = floating && glass;
+    // Glass paints the bar itself, around a panel over the cover.
+    let frame_fill = if glass { Color32::TRANSPARENT } else { fill };
     egui::Panel::bottom("player-bar")
         .exact_size(theme::PLAYER_BAR_HEIGHT)
         .resizable(false)
         .show_separator_line(false)
         .frame(
             Frame::new()
-                .fill(fill)
+                .fill(frame_fill)
                 .inner_margin(Margin::symmetric(16, 0)),
         )
         .show(ui, |ui| {
@@ -61,6 +128,24 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let now = app.now_playing();
             // The whole bar, margins included, behind everything else.
             let behind = rect.expand2(vec2(16.0, 0.0));
+            #[cfg(feature = "glass")]
+            if glass {
+                // Floating, the page shows around the glass; in its own
+                // strip, the bar's colour fills the margins.
+                super::glass::paint_bar(ui, behind, palette.dark, fill, !floating);
+            }
+            // Floating over the page, the bar is a surface of its own: the
+            // card or row under it is neither hovered nor clicked through
+            // it. The controls drawn after this take their clicks first.
+            if floating {
+                let _ = ui.interact(
+                    behind,
+                    ui.scope_id().with("player-bar-surface"),
+                    Sense::click_and_drag(),
+                );
+            }
+            #[cfg(not(feature = "glass"))]
+            let _ = floating;
             if visualizer(app, ui, behind, now.as_ref()) {
                 theme::visualiser_frame(ui.ctx(), app.visualiser_fps());
             }
@@ -88,11 +173,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     app.actions.push(Action::CyclePlayerBarVis);
                 }
             }
-            ui.painter().hline(
-                rect.x_range(),
-                rect.top() + 0.5,
-                egui::Stroke::new(1.0, palette.outline),
-            );
+            // The floating glass panel is the bar's edge; no rule above it.
+            if !glass {
+                ui.painter().hline(
+                    rect.x_range(),
+                    rect.top() + 0.5,
+                    egui::Stroke::new(1.0, palette.outline),
+                );
+            }
             let width = rect.width();
             let side = (width * 0.3).clamp(200.0, 420.0);
             let cy = rect.center().y;

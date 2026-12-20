@@ -131,17 +131,35 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         app.settings.lyrics_width,
         ui.available_width() - super::topbar::least_width(ui.ctx()),
     );
+    #[cfg(feature = "glass")]
+    let (fill, (glass_left, glass_right), glass_top) = (
+        super::glass::side_fill(ui.ctx(), &palette),
+        super::glass::side_margins(ui.ctx(), false),
+        if super::glass::has_underlay(ui.ctx()) {
+            super::glass::content_top(ui.ctx(), false)
+        } else {
+            12
+        },
+    );
+    #[cfg(not(feature = "glass"))]
+    let (fill, (glass_left, glass_right), glass_top) = (palette.panel, (0, 0), 12);
     let panel = egui::Panel::right("lyrics-panel")
         .resizable(true)
         .default_size(app.settings.lyrics_width)
         .size_range(fit.range.clone())
         .show_separator_line(false)
-        .frame(
-            Frame::new()
-                .fill(palette.panel)
-                .inner_margin(Margin::symmetric(12, 12)),
-        );
+        .frame(Frame::new().fill(fill).inner_margin(Margin {
+            left: 12 + glass_left,
+            right: 12 + glass_right,
+            top: glass_top,
+            // Its foot stays clear of a floating player bar.
+            bottom: 12 + (super::player_bar::floating_room(ui.ctx()) as i8),
+            ..Margin::symmetric(12, 12)
+        }));
     let response = panel.show(ui, |ui| {
+        // With glass, the panel is a glass panel over the page's background.
+        #[cfg(feature = "glass")]
+        super::glass::paint_side_panel(ui, &palette, false);
         let window_controls = super::window_controls_reservation(
             ui.ctx(),
             app.show_queue_panel,
@@ -201,6 +219,8 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(8.0);
         contents(app, ui);
     });
+    #[cfg(feature = "glass")]
+    super::glass::finish_side_panel(ui.ctx(), response.response.rect);
     let current_width = response.response.rect.width();
     if (app.settings.lyrics_width - current_width).abs() > 1.0
         && super::panel_width_chosen(ui, "lyrics-panel", &fit)

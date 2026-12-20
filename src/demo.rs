@@ -1734,6 +1734,17 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.settings.theme = crate::settings::ThemeChoice::Dark;
                 app.actions.push(Action::SettingsChanged);
             }
+            // A bundled theme by name, such as `theme:Ristretto`.
+            preset if preset.starts_with("theme:") => {
+                let file = format!("{}.json", &preset["theme:".len()..]);
+                if let Some(theme) = fastframe_theme::presets::themes()
+                    .find(|theme: &crate::theme::CustomTheme| theme.filename == file)
+                {
+                    app.settings.custom_theme = Some(theme.filename.clone());
+                    app.settings.custom_theme_cache = Some(theme);
+                    app.actions.push(Action::SettingsChanged);
+                }
+            }
             // Settings filtered down to the skin cards.
             "settings-skins" => {
                 app.winamp.demo_settings_filter = Some("Mini player".into());

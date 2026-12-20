@@ -7,6 +7,8 @@ pub mod collection;
 pub(crate) mod devices;
 mod dialogs;
 pub(crate) mod friends;
+#[cfg(feature = "glass")]
+pub mod glass;
 pub mod home;
 mod keys;
 pub mod library;
@@ -92,10 +94,26 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ),
         );
     }
-    player_bar::show(app, ui);
+    // With glass, the bar floats over the page and is drawn after it.
+    #[cfg(feature = "glass")]
+    let floating = player_bar::floats(app, ctx);
+    #[cfg(not(feature = "glass"))]
+    let floating = false;
+    if !floating {
+        player_bar::show(app, ui);
+    }
     if app.lyrics_fullscreen.is_some() {
         lyrics::fullscreen(app, ui);
     } else {
+        // The page's background runs under the glass sidebar too.
+        #[cfg(feature = "glass")]
+        {
+            if floating {
+                glass::paint_underlay(ui, app.palette.window);
+            }
+            // Under glass, the window buttons sit in the glass at the top left.
+            glass::set_lights_in_glass(ctx, floating);
+        }
         if app.settings.sidebar_visible {
             sidebar::show(app, ui);
         }
@@ -110,6 +128,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         central(app, ui);
     }
+    #[cfg(feature = "glass")]
+    if floating {
+        // The page painted so far shows through the glass drawn over it.
+        glass::capture_page(ctx, ui.layer_id(), app.palette.window);
+        topbar::show_floating(app, ctx);
+        player_bar::show_floating(app, ui);
+    }
     keep_room_for_panels(app, ctx);
     devices::popup(app, ctx);
     dialogs::show(app, ctx);
@@ -117,6 +142,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     widgets::drag_ghost(ctx, &app.palette, app.locale);
     toasts(app, ctx, theme::PLAYER_BAR_HEIGHT + 16.0);
     caption_buttons(ui, &app.palette, app.locale);
+    #[cfg(feature = "glass")]
+    if floating {
+        glass::glaze_popups(ctx, &app.palette);
+    }
     fastframe_titlebar::resize(ui);
 }
 
@@ -317,8 +346,16 @@ fn page_tint(app: &mut App) -> Option<Color32> {
 fn central(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let tint = page_tint(app);
+    #[cfg(feature = "glass")]
+    let underlay = glass::has_underlay(ui.ctx());
+    #[cfg(not(feature = "glass"))]
+    let underlay = false;
     egui::CentralPanel::default()
-        .frame(Frame::new().fill(palette.window))
+        .frame(Frame::new().fill(if underlay {
+            Color32::TRANSPARENT
+        } else {
+            palette.window
+        }))
         .show(ui, |ui| {
             let rect = ui.max_rect();
             let page = app.page().clone();
@@ -339,17 +376,57 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
             // Countdown pages own their hero gradient. The generic artwork wash
             // otherwise leaves an unrelated color band behind the search bar.
             if !countdown && let Some((top, bottom)) = header_wash(&palette, overview, tint) {
-                widgets::paint_vertical_gradient(ui, header_rect(rect, scrolled), top, bottom);
+                // Under the glass side panels, the wash reaches the window's edges.
+                #[cfg(feature = "glass")]
+                if underlay {
+                    let mut under = rect;
+                    let window = ui.ctx().content_rect();
+                    under.min.x = window.left();
+                    under.max.x = window.right();
+                    glass::set_underlay(
+                        ui,
+                        widgets::vertical_gradient(header_rect(under, scrolled), top, bottom),
+                    );
+                }
+                if !underlay {
+                    widgets::paint_vertical_gradient(ui, header_rect(rect, scrolled), top, bottom);
+                }
             }
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             // egui fades a scrolled page's edge into the panel's plain
             // colour, which shows as a pale band over a cover's tint; the
             // page casts a shadow under the header instead.
             ui.spacing_mut().scroll.fade.strength = 0.0;
-            topbar::show(app, ui);
+            // With glass, the top bar floats over the page, which starts at
+            // the top and scrolls under it; it is drawn after the page.
+            let floating_top = player_bar::floating_room(ui.ctx()) > 0.0;
+            let banner = app.dialog.is_none()
+                && page != Page::Settings
+                && (app.soloist_waiting() || app.audio_key_banner || app.slow_banner);
+            // The room at the top of the scrolling page, under the bar.
+            let mut top_room = 0.0;
+            if floating_top {
+                #[cfg(feature = "glass")]
+                {
+                    let room = topbar::floating_room(ui.ctx());
+                    topbar::reserve_floating(
+                        ui.ctx(),
+                        Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), room)),
+                    );
+                    // A banner stays put under the bar; the page then starts
+                    // below it.
+                    if banner {
+                        ui.add_space(room);
+                    } else {
+                        top_room = room;
+                    }
+                }
+            } else {
+                topbar::show(app, ui);
+            }
             // One banner at a time: a song that will not play matters more
             // than a slow app, which waits its turn.
-            if app.dialog.is_none() && page != Page::Settings {
+            if banner {
                 if app.soloist_waiting() {
                     soloist::banner(app, ui);
                 } else if app.audio_key_banner {
@@ -369,6 +446,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                 area,
                 egui::Vec2b::new(false, true),
                 |ui| {
+                    ui.add_space(top_room);
                     Frame::new()
                         .inner_margin(Margin {
                             left: widgets::PAGE_PADDING as i8,
@@ -396,6 +474,8 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                                 Page::Settings => settings::show(app, ui),
                             }
                         });
+                    // The page's foot scrolls out from under a floating bar.
+                    ui.add_space(player_bar::floating_room(ui.ctx()));
                     if app.dialog.is_none() && !app.show_devices {
                         keys::scroll_page(ui);
                     }
@@ -404,12 +484,15 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
             app.page_scroll = Some((page_key, scroll.state.clamped_offset().y));
             ui.ctx()
                 .data_mut(|data| data.insert_temp(scrolled_id, scroll.state.clamped_offset().y));
-            header_shadow(
-                ui,
-                scroll.inner_rect,
-                scroll.state.clamped_offset().y,
-                palette.dark,
-            );
+            // A floating glass bar has its own edge, with the page under it.
+            if !floating_top {
+                header_shadow(
+                    ui,
+                    scroll.inner_rect,
+                    scroll.state.clamped_offset().y,
+                    palette.dark,
+                );
+            }
         });
 }
 

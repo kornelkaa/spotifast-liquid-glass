@@ -61,6 +61,13 @@ pub const CONFIG: UpdateConfig = UpdateConfig {
 
 /// An updater on Spotifast's HTTP client, through the configured proxy.
 pub fn updater(proxy: &crate::settings::ProxyConfig) -> anyhow::Result<Updater> {
+    // The glass prototype is a fork: upstream releases would replace it with
+    // a build without glass, so it neither checks for nor fetches them.
+    #[cfg(feature = "glass")]
+    if !cfg!(test) {
+        let _ = proxy;
+        anyhow::bail!("updates are off in this Liquid Glass build");
+    }
     cached_updater(&UPDATER, proxy, || {
         let builder = crate::http::blocking_builder(proxy).map_err(anyhow::Error::msg)?;
         Ok(Updater::new(CONFIG, ReqwestTransport::new(builder)?))
@@ -108,6 +115,12 @@ pub fn offer(release: &str, automatic: bool, newest_run: Option<&str>) -> Offer 
 /// helper took it and this process must quit now; it relaunches Spotifast
 /// with `arguments` once the new version is in place.
 pub fn install_kept(automatic: bool, newest_run: Option<&str>, arguments: Vec<String>) -> bool {
+    // See `updater`: an update kept from upstream would remove the glass.
+    #[cfg(feature = "glass")]
+    if !cfg!(test) {
+        let _ = (automatic, newest_run, arguments);
+        return false;
+    }
     let updater = Updater::new(CONFIG, NoNetwork);
     let prepared = match updater.kept() {
         Ok(Some(prepared)) => prepared,

@@ -194,6 +194,122 @@ fn nav_button(
     }
 }
 
+/// Where the floating top bar goes this frame, kept in egui's memory with
+/// the pass it was reserved in.
+#[cfg(feature = "glass")]
+const FLOATING_ID: &str = "topbar-floating";
+/// The floating top bar's height, measured as it was last drawn.
+#[cfg(feature = "glass")]
+const FLOATING_HEIGHT_ID: &str = "topbar-floating-height";
+/// The floating glass panel's inset from the top bar's area, and its corners.
+#[cfg(feature = "glass")]
+const FLOATING_CORNER_RADIUS: f32 = 22.0;
+
+/// Set while the floating top bar is drawn on the window buttons' row: it
+/// then leaves no room above itself for them, and with the sidebar hidden,
+/// room before its first control.
+#[cfg(feature = "glass")]
+const BESIDE_LIGHTS_ID: &str = "topbar-beside-lights";
+
+/// The room a floating top bar takes at the top of the page: its height as
+/// last drawn, or its usual height before the first time.
+#[cfg(feature = "glass")]
+pub(super) fn floating_room(ctx: &egui::Context) -> f32 {
+    ctx.data(|data| data.get_temp(egui::Id::unique(FLOATING_HEIGHT_ID)))
+        .unwrap_or_else(|| theme::top_bar_height() + theme::titlebar_inset(ctx))
+}
+
+/// Keeps `rect`, the top of the page, for the top bar to float over once
+/// the page has been painted ([`show_floating`]).
+#[cfg(feature = "glass")]
+pub(super) fn reserve_floating(ctx: &egui::Context, rect: egui::Rect) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(FLOATING_ID), (pass, rect)));
+}
+
+/// The top bar as glass floating over the top of the page, which scrolls
+/// under it, drawn after the page on a layer above it. Does nothing unless
+/// the page reserved its place this frame.
+#[cfg(feature = "glass")]
+pub(super) fn show_floating(app: &mut App, ctx: &egui::Context) {
+    let reserved: Option<(u64, egui::Rect)> =
+        ctx.data(|data| data.get_temp(egui::Id::unique(FLOATING_ID)));
+    let Some((_, rect)) = reserved.filter(|(pass, _)| *pass == ctx.cumulative_pass_nr()) else {
+        return;
+    };
+    // An Area, as the player bar is, so the page under it is neither hovered
+    // nor clicked through it.
+    egui::Area::new(egui::Id::unique("topbar-floating-area"))
+        .order(egui::Order::Middle)
+        .fixed_pos(rect.min)
+        .constrain(false)
+        .show(ctx, |area| {
+            use super::glass::{EDGE_SIDE, EDGE_TOP, LIGHTS_ROW, SEAM};
+            // Beside the glass sidebar, which holds the window buttons, the
+            // bar's controls sit on the buttons' row instead of below them.
+            let beside_lights = super::glass::lights_in_glass(ctx);
+            let lead = if beside_lights {
+                (LIGHTS_ROW - theme::top_bar_height() / 2.0).max(0.0)
+            } else {
+                0.0
+            };
+            // Taller than the bar ever is, so the bar lays out as in the page.
+            let room =
+                egui::Rect::from_min_size(rect.min + vec2(0.0, lead), vec2(rect.width(), 1000.0));
+            let mut ui = area.new_child(egui::UiBuilder::new().max_rect(room));
+            ctx.data_mut(|data| {
+                data.insert_temp(egui::Id::unique(BESIDE_LIGHTS_ID), beside_lights)
+            });
+            // The glass: the window's gap at its sides and top, the seam's
+            // beside a panel, and as far below the controls as above them.
+            let left = if app.settings.sidebar_visible {
+                SEAM
+            } else {
+                EDGE_SIDE
+            };
+            let right = if app.show_queue_panel || app.show_lyrics_panel || app.show_friends_panel {
+                SEAM
+            } else {
+                EDGE_SIDE
+            };
+            let middle = rect.top()
+                + lead
+                + theme::top_bar_height() / 2.0
+                + if beside_lights {
+                    0.0
+                } else {
+                    theme::titlebar_inset(ctx) / 2.0
+                };
+            let half = (middle - rect.top() - EDGE_TOP).max(theme::top_bar_height() / 2.0 - 4.0);
+            let glass = egui::Rect::from_min_max(
+                egui::pos2(rect.left() + left, middle - half),
+                egui::pos2(rect.right() - right, middle + half),
+            );
+            super::glass::paint_panel(
+                &ui,
+                glass,
+                app.palette.dark,
+                app.palette.panel,
+                FLOATING_CORNER_RADIUS,
+            );
+            // The glass is a surface of its own; its empty parts drag the
+            // window, as the top bar's always have. The controls drawn after
+            // these take their clicks first.
+            let _ = ui.interact(
+                rect,
+                ui.scope_id().with("topbar-surface"),
+                Sense::click_and_drag(),
+            );
+            fastframe_titlebar::drag(&mut ui, rect);
+            show(app, &mut ui);
+            ctx.data_mut(|data| data.insert_temp(egui::Id::unique(BESIDE_LIGHTS_ID), false));
+            let height =
+                (ui.min_rect().bottom() - rect.top()).max(glass.bottom() + SEAM - rect.top());
+            ctx.data_mut(|data| data.insert_temp(egui::Id::unique(FLOATING_HEIGHT_ID), height));
+            area.expand_to_include_rect(rect);
+        });
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
@@ -211,7 +327,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     // Where the titlebar used to be: the bar grows upwards into that space and
     // its empty parts drag the window.
-    let inset = theme::titlebar_inset(ui.ctx());
+    #[allow(unused_mut)]
+    let mut inset = theme::titlebar_inset(ui.ctx());
+    #[cfg(feature = "glass")]
+    if ui
+        .ctx()
+        .data(|data| data.get_temp(egui::Id::unique(BESIDE_LIGHTS_ID)))
+        .unwrap_or(false)
+    {
+        inset = 0.0;
+    }
     let content_height = theme::top_bar_height() + inset;
     if fastframe_titlebar::enabled() {
         fastframe_titlebar::drag(
@@ -235,6 +360,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         Layout::left_to_right(Align::Center),
         |ui| {
             ui.add_space(super::widgets::PAGE_PADDING);
+            // Under glass with the sidebar hidden, the window buttons sit at
+            // the start of this row.
+            #[cfg(feature = "glass")]
+            if !app.settings.sidebar_visible
+                && ui
+                    .ctx()
+                    .data(|data| data.get_temp(egui::Id::unique(BESIDE_LIGHTS_ID)))
+                    .unwrap_or(false)
+            {
+                ui.add_space(fastframe_titlebar::TRAFFIC_LIGHTS_WIDTH - 8.0);
+            }
             ui.spacing_mut().item_spacing.x = ITEM_SPACING;
             if !app.settings.sidebar_visible {
                 if nav_button(

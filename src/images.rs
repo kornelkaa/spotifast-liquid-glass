@@ -991,6 +991,9 @@ impl LyricsBackdrop {
 /// cover that is opened, left, and opened again shows softened art at once.
 struct SoftenedCover {
     texture: egui::TextureHandle,
+    /// The blurred pixels, at most 256 wide, for the glass player bar.
+    #[cfg(feature = "glass")]
+    image: Arc<egui::ColorImage>,
     last_used: Instant,
 }
 
@@ -1045,12 +1048,17 @@ impl SoftenedCovers {
                 {
                     self.textures.remove(&oldest);
                 }
+                // The glass player bar uploads the pixels again as its backdrop.
+                #[cfg(feature = "glass")]
+                let kept = Arc::new(image.clone());
                 let texture =
                     ctx.load_texture("softened-cover", image, egui::TextureOptions::LINEAR);
                 self.textures.insert(
                     ready_uri,
                     SoftenedCover {
                         texture,
+                        #[cfg(feature = "glass")]
+                        image: kept,
                         last_used: Instant::now(),
                     },
                 );
@@ -1058,6 +1066,20 @@ impl SoftenedCovers {
                 self.failed.insert(ready_uri);
             }
         }
+    }
+
+    /// The softened cover's pixels for `uri`, for the glass player bar's
+    /// backdrop; `None` until [`Self::texture`]'s background blur is ready.
+    #[cfg(feature = "glass")]
+    pub fn image(
+        &mut self,
+        ctx: &egui::Context,
+        loader: &ArtLoader,
+        uri: &str,
+    ) -> Option<Arc<egui::ColorImage>> {
+        // Starts the blur the first time, as the previews do.
+        self.texture(ctx, loader, uri).is_some().then_some(())?;
+        self.textures.get(uri).map(|cover| Arc::clone(&cover.image))
     }
 
     /// The softened cover for `uri`, blurring it in the background the first
@@ -1939,6 +1961,8 @@ mod tests {
                         softened_test_image(),
                         egui::TextureOptions::LINEAR,
                     ),
+                    #[cfg(feature = "glass")]
+                    image: Arc::new(softened_test_image()),
                     last_used: now + Duration::from_secs(index as u64),
                 },
             );

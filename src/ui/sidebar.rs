@@ -532,9 +532,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let floating_art = app.settings.sidebar_grid && expanded_art;
     // The traffic lights float over the top-left of the sidebar now, so the
     // first nav row has to start below them.
-    let top = 12
+    #[allow(unused_mut)]
+    let mut top = 12
         + theme::titlebar_inset(ui.ctx()) as i8
         + super::linux_left_controls_inset(ui.ctx()) as i8;
+    // Under glass the buttons sit inside the sidebar's glass, on the top
+    // bar's row, and the first row starts below them.
+    #[cfg(feature = "glass")]
+    if super::glass::has_underlay(ui.ctx()) {
+        let buttons = super::glass::lights_in_glass(ui.ctx());
+        top = top.max(
+            super::glass::content_top(ui.ctx(), buttons)
+                + super::linux_left_controls_inset(ui.ctx()) as i8,
+        );
+    }
     let beside = if app.show_queue_panel || app.show_lyrics_panel || app.show_friends_panel {
         theme::SIDE_PANEL_MIN_WIDTH
     } else {
@@ -547,18 +558,31 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.settings.sidebar_width,
         ui.available_width() - super::topbar::least_width(ui.ctx()) - beside,
     );
+    // With glass, the sidebar is a glass panel floating over the page's
+    // background, which runs under it.
+    #[cfg(feature = "glass")]
+    let (fill, (glass_left, glass_right)) = (
+        super::glass::side_fill(ui.ctx(), &palette),
+        super::glass::side_margins(ui.ctx(), true),
+    );
+    #[cfg(not(feature = "glass"))]
+    let (fill, (glass_left, glass_right)) = (palette.panel, (0, 0));
     let panel = egui::Panel::left("sidebar")
         .resizable(true)
         .default_size(app.settings.sidebar_width)
         .size_range(fit.range.clone())
         .show_separator_line(false)
-        .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
-            left: 12,
-            right: 8,
+        .frame(Frame::new().fill(fill).inner_margin(Margin {
+            left: 12 + glass_left,
+            right: 8 + glass_right,
             top,
-            bottom: if expanded_art { 0 } else { 8 },
+            // Its foot stays clear of a floating player bar.
+            bottom: (if expanded_art { 0 } else { 8 })
+                + (super::player_bar::floating_room(ui.ctx()) as i8),
         }));
     let response = panel.show(ui, |ui| {
+        #[cfg(feature = "glass")]
+        super::glass::paint_side_panel(ui, &palette, true);
         let art_rect = expanded_art.then(|| expanded_art_rect(ui));
         if let Some(rect) = art_rect.filter(|_| !floating_art) {
             reserve_expanded_art(ui, rect);
@@ -571,6 +595,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             paint_expanded_art(app, ui, rect);
         }
     });
+    #[cfg(feature = "glass")]
+    super::glass::finish_side_panel(ui.ctx(), response.response.rect);
     let width = response.response.rect.width();
     if (width - app.settings.sidebar_width).abs() > 1.0
         && super::panel_width_chosen(ui, "sidebar", &fit)
