@@ -1568,6 +1568,8 @@ impl eframe::App for Shell {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        #[cfg(feature = "glass")]
+        spotifast::ui::glass::place_traffic_lights(ctx, frame);
         // Taken out for the pass, so the logic can borrow the whole shell.
         let mut stalls = std::mem::take(&mut self.stalls);
         stalls.logic(|| self.run_logic(ctx, frame));

@@ -532,9 +532,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let floating_art = app.settings.sidebar_grid && expanded_art;
     // The traffic lights float over the top-left of the sidebar now, so the
     // first nav row has to start below them.
-    let top = 12
+    #[allow(unused_mut)]
+    let mut top = 12
         + theme::titlebar_inset(ui.ctx()) as i8
         + super::linux_left_controls_inset(ui.ctx()) as i8;
+    // Under glass the buttons sit inside the sidebar's glass, on the top
+    // bar's row, and the first row starts below them.
+    #[cfg(feature = "glass")]
+    if super::glass::has_underlay(ui.ctx()) {
+        let buttons = super::glass::lights_in_glass(ui.ctx());
+        top = top.max(
+            super::glass::content_top(ui.ctx(), buttons)
+                + super::linux_left_controls_inset(ui.ctx()) as i8,
+        );
+    }
     let beside = if app.show_queue_panel || app.show_lyrics_panel || app.show_friends_panel {
         theme::SIDE_PANEL_MIN_WIDTH
     } else {

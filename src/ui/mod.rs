@@ -107,8 +107,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     } else {
         // The page's background runs under the glass sidebar too.
         #[cfg(feature = "glass")]
-        if floating {
-            glass::paint_underlay(ui, app.palette.window);
+        {
+            if floating {
+                glass::paint_underlay(ui, app.palette.window);
+            }
+            // Under glass, the window buttons sit in the glass at the top left.
+            glass::set_lights_in_glass(ctx, floating);
         }
         if app.settings.sidebar_visible {
             sidebar::show(app, ui);

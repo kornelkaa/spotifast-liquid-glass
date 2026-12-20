@@ -29,12 +29,17 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         ui.available_width() - super::topbar::least_width(ui.ctx()),
     );
     #[cfg(feature = "glass")]
-    let (fill, (glass_left, glass_right)) = (
+    let (fill, (glass_left, glass_right), glass_top) = (
         super::glass::side_fill(ui.ctx(), &palette),
         super::glass::side_margins(ui.ctx(), false),
+        if super::glass::has_underlay(ui.ctx()) {
+            super::glass::content_top(ui.ctx(), false)
+        } else {
+            12
+        },
     );
     #[cfg(not(feature = "glass"))]
-    let (fill, (glass_left, glass_right)) = (palette.panel, (0, 0));
+    let (fill, (glass_left, glass_right), glass_top) = (palette.panel, (0, 0), 12);
     let panel = egui::Panel::right("friends-panel")
         .resizable(true)
         .default_size(app.settings.queue_width)
@@ -43,6 +48,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         .frame(Frame::new().fill(fill).inner_margin(Margin {
             left: 12 + glass_left,
             right: 12 + glass_right,
+            top: glass_top,
             // Its foot stays clear of a floating player bar.
             bottom: 12 + (super::player_bar::floating_room(ui.ctx()) as i8),
             ..Margin::symmetric(12, 12)

@@ -296,12 +296,70 @@ pub(super) fn paint_panel(
     egui_glass::paint_glass(ui, rect, &panel_style(dark, base, corner_radius));
 }
 
-/// Insets of a glass side panel from its panel's edges: the same gap from the
-/// window's edge as the player bar's, and a narrow one on the page's side.
-const SIDE_INSET_OUTER: f32 = 10.0;
-const SIDE_INSET_INNER: f32 = 4.0;
-const SIDE_INSET_TOP: f32 = 8.0;
+/// The glass layout, the same for every panel: 10 points from the window's
+/// sides, 8 from its top and bottom, and 8 between two panels (4 on each
+/// side of the seam).
+pub(super) const EDGE_SIDE: f32 = 10.0;
+pub(super) const EDGE_TOP: f32 = 8.0;
+pub(super) const SEAM: f32 = 4.0;
+const SIDE_INSET_OUTER: f32 = EDGE_SIDE;
+const SIDE_INSET_INNER: f32 = SEAM;
+const SIDE_INSET_TOP: f32 = EDGE_TOP;
 const SIDE_CORNER_RADIUS: f32 = 22.0;
+/// How far a glass panel's content starts below the glass's top edge.
+const CONTENT_TOP: f32 = 12.0;
+
+/// The top bar's height under glass with the sidebar showing: the window
+/// buttons sit in the sidebar's glass, so the bar need not leave room above
+/// itself for them. Its controls are centred on [`LIGHTS_ROW`].
+pub(super) const LIGHTS_ROW: f32 = 32.0;
+/// Where the macOS window buttons go: in the glass at the window's top left
+/// (the sidebar's, or the top bar's while the sidebar is hidden), on the top
+/// bar's row.
+const LIGHTS_LEFT: f32 = EDGE_SIDE + 14.0;
+
+/// The top margin of a glass side panel's content, from the panel's top:
+/// inside the glass, and on the sidebar below the window buttons.
+pub(super) fn content_top(ctx: &egui::Context, buttons: bool) -> i8 {
+    let lights = if buttons && crate::theme::titlebar_inset(ctx) > 0.0 {
+        // Below the buttons' row, level with the top bar's glass foot.
+        2.0 * LIGHTS_ROW - 2.0 * EDGE_TOP - CONTENT_TOP
+    } else {
+        0.0
+    };
+    (EDGE_TOP + CONTENT_TOP + lights) as i8
+}
+
+/// Whether the window buttons sit in the sidebar's glass this frame.
+const LIGHTS_IN_GLASS: &str = "glass-lights";
+
+/// Records whether the window buttons belong in the sidebar's glass, for
+/// [`place_traffic_lights`] on the next frame.
+pub(super) fn set_lights_in_glass(ctx: &egui::Context, in_glass: bool) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(LIGHTS_IN_GLASS), in_glass));
+}
+
+/// Whether the top bar sits beside the glass sidebar, which holds the
+/// window buttons, so the bar needs no room above itself for them.
+pub(super) fn lights_in_glass(ctx: &egui::Context) -> bool {
+    crate::theme::titlebar_inset(ctx) > 0.0
+        && ctx
+            .data(|data| data.get_temp(egui::Id::unique(LIGHTS_IN_GLASS)))
+            .unwrap_or(false)
+}
+
+/// Moves the macOS window buttons into the glass sidebar, on the top bar's
+/// row, or puts them back where AppKit keeps them. Call every frame from the
+/// app's logic: AppKit moves them back during its own layout.
+pub fn place_traffic_lights(ctx: &egui::Context, frame: &eframe::Frame) {
+    let moved_id = egui::Id::unique("glass-lights-moved");
+    if lights_in_glass(ctx) {
+        fastframe_titlebar::align_traffic_lights_at(frame, ctx, 2.0 * LIGHTS_ROW, LIGHTS_LEFT);
+        ctx.data_mut(|data| data.insert_temp(moved_id, true));
+    } else if ctx.data(|data| data.get_temp(moved_id)).unwrap_or(false) {
+        fastframe_titlebar::align_traffic_lights(frame, ctx, crate::theme::titlebar_inset(ctx));
+    }
+}
 
 /// The extra margin a glass side panel's content needs on its (left, right)
 /// so it stays inside the glass; nothing without glass.
