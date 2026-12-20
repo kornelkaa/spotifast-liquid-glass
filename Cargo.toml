@@ -73,6 +73,10 @@ fastframe-shell = { git = "https://github.com/crmne/fastframe", tag = "v0.19.0" 
 # Opens the window, and says in a native dialog why when the computer has no
 # OpenGL 2. Without its wgpu feature: MilkDrop draws in the window with glow.
 fastframe-graphics = { git = "https://github.com/crmne/fastframe", tag = "v0.19.0" }
+# Liquid Glass style widgets drawn through egui-wgpu, only with the `glass`
+# feature. Vendored from heonny/egui-glass 0.2.0 and ported to egui 0.38
+# (prototype in this fork only: upstream does not take copied sources).
+egui_glass = { path = "vendor/egui_glass", optional = true }
 # The title bar the app draws itself: the header drag and double-click on
 # every platform, and on Windows and Linux the caption buttons and resizable
 # edges when the listener turns the platform's frame off.
@@ -308,6 +312,10 @@ demo = []
 # binary at compile time, so building needs cmake, a C++ compiler, and
 # libclang. `--no-default-features` leaves it out.
 milkdrop = ["dep:projectm-sys", "dep:winit", "dep:glutin", "dep:glutin-winit"]
+# Liquid Glass prototype: eframe's wgpu renderer (Metal first on macOS, glow
+# as the fallback; glow first elsewhere) and egui_glass. MilkDrop is not
+# affected: it draws in its own process with its own OpenGL context.
+glass = ["fastframe-graphics/wgpu", "dep:egui_glass"]
 
 [profile.release]
 lto = "thin"

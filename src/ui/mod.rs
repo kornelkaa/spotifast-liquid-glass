@@ -7,6 +7,8 @@ pub mod collection;
 pub(crate) mod devices;
 mod dialogs;
 pub(crate) mod friends;
+#[cfg(feature = "glass")]
+pub mod glass;
 pub mod home;
 mod keys;
 pub mod library;
@@ -92,7 +94,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ),
         );
     }
-    player_bar::show(app, ui);
+    // With glass, the bar floats over the page and is drawn after it.
+    #[cfg(feature = "glass")]
+    let floating = player_bar::floats(app, ctx);
+    #[cfg(not(feature = "glass"))]
+    let floating = false;
+    if !floating {
+        player_bar::show(app, ui);
+    }
     if app.lyrics_fullscreen.is_some() {
         lyrics::fullscreen(app, ui);
     } else {
@@ -109,6 +118,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             friends::side_panel(app, ui);
         }
         central(app, ui);
+    }
+    #[cfg(feature = "glass")]
+    if floating {
+        // The page painted so far shows through the glass drawn over it.
+        glass::capture_page(ctx, ui.layer_id(), app.palette.window);
+        player_bar::show_floating(app, ui);
     }
     keep_room_for_panels(app, ctx);
     devices::popup(app, ctx);
@@ -396,6 +411,8 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                                 Page::Settings => settings::show(app, ui),
                             }
                         });
+                    // The page's foot scrolls out from under a floating bar.
+                    ui.add_space(player_bar::floating_room(ui.ctx()));
                     if app.dialog.is_none() && !app.show_devices {
                         keys::scroll_page(ui);
                     }

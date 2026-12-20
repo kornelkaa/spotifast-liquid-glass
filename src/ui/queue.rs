@@ -48,11 +48,11 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         .default_size(app.settings.queue_width)
         .size_range(fit.range.clone())
         .show_separator_line(false)
-        .frame(
-            Frame::new()
-                .fill(palette.panel)
-                .inner_margin(Margin::symmetric(12, 12)),
-        );
+        .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
+            // Its foot stays clear of a floating player bar.
+            bottom: 12 + (super::player_bar::floating_room(ui.ctx()) as i8),
+            ..Margin::symmetric(12, 12)
+        }));
     let response = panel.show(ui, |ui| {
         let window_controls = super::window_controls_reservation(
             ui.ctx(),

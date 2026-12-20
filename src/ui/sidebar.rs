@@ -556,7 +556,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             left: 12,
             right: 8,
             top,
-            bottom: if expanded_art { 0 } else { 8 },
+            // Its foot stays clear of a floating player bar.
+            bottom: (if expanded_art { 0 } else { 8 })
+                + (super::player_bar::floating_room(ui.ctx()) as i8),
         }));
     let response = panel.show(ui, |ui| {
         let art_rect = expanded_art.then(|| expanded_art_rect(ui));
